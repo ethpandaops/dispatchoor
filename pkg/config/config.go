@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/golang-jwt/jwt/v4"
 	"gopkg.in/yaml.v3"
 )
 
@@ -68,10 +69,66 @@ type PostgresConfig struct {
 
 // GitHubConfig contains GitHub API settings.
 type GitHubConfig struct {
-	Token           string        `yaml:"token"`
-	RunnersToken    string        `yaml:"runners_token"`
-	PollInterval    time.Duration `yaml:"poll_interval"`
-	RateLimitBuffer int           `yaml:"rate_limit_buffer"`
+	Token           string          `yaml:"token"`
+	App             GitHubAppConfig `yaml:"app"`
+	RunnersToken    string          `yaml:"runners_token"`
+	PollInterval    time.Duration   `yaml:"poll_interval"`
+	RateLimitBuffer int             `yaml:"rate_limit_buffer"`
+}
+
+// GitHubAppConfig contains GitHub App installation credentials. The main GitHub
+// client authenticates with installation access tokens minted from these when
+// token is not set.
+type GitHubAppConfig struct {
+	AppID          int64  `yaml:"app_id"`
+	InstallationID int64  `yaml:"installation_id"`
+	PrivateKey     string `yaml:"private_key"`      // PEM-encoded private key.
+	PrivateKeyFile string `yaml:"private_key_file"` // Path to a PEM-encoded private key.
+}
+
+// IsConfigured returns true if any GitHub App field is set.
+func (a *GitHubAppConfig) IsConfigured() bool {
+	return a.AppID != 0 || a.InstallationID != 0 || a.PrivateKey != "" || a.PrivateKeyFile != ""
+}
+
+// LoadPrivateKey returns the PEM-encoded private key from private_key or private_key_file.
+func (a *GitHubAppConfig) LoadPrivateKey() ([]byte, error) {
+	if a.PrivateKey != "" {
+		return []byte(a.PrivateKey), nil
+	}
+
+	data, err := os.ReadFile(a.PrivateKeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("reading private_key_file: %w", err)
+	}
+
+	return data, nil
+}
+
+// validate checks that the App IDs are set and exactly one private key source parses as an RSA key.
+func (a *GitHubAppConfig) validate() error {
+	if a.AppID <= 0 {
+		return fmt.Errorf("github.app.app_id must be a positive integer")
+	}
+
+	if a.InstallationID <= 0 {
+		return fmt.Errorf("github.app.installation_id must be a positive integer")
+	}
+
+	if (a.PrivateKey == "") == (a.PrivateKeyFile == "") {
+		return fmt.Errorf("exactly one of github.app.private_key or github.app.private_key_file must be set")
+	}
+
+	key, err := a.LoadPrivateKey()
+	if err != nil {
+		return fmt.Errorf("github.app: %w", err)
+	}
+
+	if _, err := jwt.ParseRSAPrivateKeyFromPEM(key); err != nil {
+		return fmt.Errorf("github.app: parsing private key: %w", err)
+	}
+
+	return nil
 }
 
 // DispatcherConfig contains dispatch loop settings.
@@ -170,8 +227,14 @@ func Load(path string) (*Config, error) {
 	// Mark inline templates with source type.
 	markInlineTemplates(&cfg)
 
-	// Load templates from external files.
 	configDir := filepath.Dir(path)
+
+	// Resolve the GitHub App private key path relative to the config file directory.
+	if keyFile := cfg.GitHub.App.PrivateKeyFile; keyFile != "" && !filepath.IsAbs(keyFile) {
+		cfg.GitHub.App.PrivateKeyFile = filepath.Join(configDir, keyFile)
+	}
+
+	// Load templates from external files.
 	if err := loadTemplateFiles(&cfg, configDir); err != nil {
 		return nil, fmt.Errorf("loading template files: %w", err)
 	}
@@ -427,6 +490,13 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("unsupported database driver: %s", c.Database.Driver)
 	}
 
+	// Validate GitHub App config. A block with every field empty is ignored.
+	if c.GitHub.App.IsConfigured() {
+		if err := c.GitHub.App.validate(); err != nil {
+			return err
+		}
+	}
+
 	// Validate auth config.
 	if !c.Auth.Basic.Enabled && !c.Auth.GitHub.Enabled {
 		return fmt.Errorf("at least one auth method (basic or github) must be enabled")
@@ -509,13 +579,20 @@ func (c *Config) GetDSN() string {
 	}
 }
 
-// HasGitHubToken returns true if a GitHub token is configured.
-func (c *Config) HasGitHubToken() bool {
-	return c.GitHub.Token != ""
+// HasGitHubAuth returns true if the main GitHub client has credentials: a token or a GitHub App.
+func (c *Config) HasGitHubAuth() bool {
+	return c.GitHub.Token != "" || c.GitHub.App.IsConfigured()
+}
+
+// UseGitHubApp returns true if the main GitHub client authenticates as a GitHub App.
+// token takes precedence when both are set.
+func (c *Config) UseGitHubApp() bool {
+	return c.GitHub.Token == "" && c.GitHub.App.IsConfigured()
 }
 
 // GetRunnersToken returns the token to use for listing runners.
 // Returns RunnersToken if configured, otherwise falls back to Token.
+// GitHub App credentials are not used for listing runners.
 func (c *Config) GetRunnersToken() string {
 	if c.GitHub.RunnersToken != "" {
 		return c.GitHub.RunnersToken

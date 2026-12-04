@@ -41,6 +41,8 @@ Instead of triggering workflows on a schedule and hoping runners are available, 
   - Repo : Actions - Read/Write
   - Organization: Self-hosted runners - Read/Write
 
+  Or a GitHub App for workflow dispatch, see [GitHub API Access](#github-api-access).
+
 ### Quick Start
 
 1. **Clone the repository**
@@ -129,6 +131,37 @@ docker run -d \
 ```
 
 ## Configuration
+
+### GitHub API Access
+
+Dispatchoor uses two GitHub API clients:
+
+- The **main client** dispatches workflows, gets, lists and cancels workflow runs, and lists run jobs. It authenticates with `github.token` or, if no token is set, as a GitHub App installation (`github.app`).
+- The **runners client** lists self-hosted organization runners. It uses `github.runners_token`, falling back to `github.token`.
+
+Personal access token:
+```yaml
+github:
+  token: ${GITHUB_TOKEN}
+  runners_token: ${GITHUB_RUNNERS_TOKEN}  # Optional, defaults to token
+```
+
+GitHub App:
+```yaml
+github:
+  app:
+    app_id: ${GITHUB_APP_ID}
+    installation_id: ${GITHUB_APP_INSTALLATION_ID}
+    private_key_file: /etc/dispatchoor/app.private-key.pem
+  runners_token: ${GITHUB_RUNNERS_TOKEN}  # Required for runner polling with an App
+```
+
+- The App needs the repository permission **Actions: Read and write** and must be installed on every repository your templates dispatch to.
+- Dispatchoor requests installation access tokens limited to `actions: write`, so they cannot access repository contents. Tokens are cached and refreshed before they expire.
+- Set exactly one of `private_key_file` or `private_key`. A relative `private_key_file` resolves from the config file's directory. `private_key` takes the PEM inline, either as a YAML block scalar (`private_key: |`) or from an environment variable with newlines escaped as `\n`: `private_key: "${GITHUB_APP_PRIVATE_KEY}"`.
+- An `app` block whose fields are all empty is ignored. Otherwise `app_id` and `installation_id` must be positive and the private key must parse, or dispatchoor refuses to start.
+- If both `token` and `app` are set, `token` is used and a warning is logged.
+- App credentials are not used to list runners. Listing organization runners needs the organization permission **Self-hosted runners: Read**, which the App token is not scoped for. Set `runners_token` to a token with that permission. Without `runners_token` or `token`, runner polling is disabled and a warning is logged at startup.
 
 ### Database
 

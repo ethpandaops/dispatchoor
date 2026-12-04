@@ -95,7 +95,7 @@ func runServer(ctx context.Context, log *logrus.Logger, configPath string) error
 
 	// Create GitHub clients.
 	// - runnersClient: used for polling runner status (uses runners_token if set, else token)
-	// - dispatchClient: used for dispatching workflows (uses token)
+	// - dispatchClient: used for dispatching workflows (uses token, or the GitHub App if no token is set)
 	var runnersClient github.Client
 
 	var dispatchClient github.Client
@@ -133,13 +133,35 @@ func runServer(ctx context.Context, log *logrus.Logger, configPath string) error
 		} else {
 			log.Warn("Runners GitHub client not connected - runner polling disabled")
 		}
+	} else if cfg.UseGitHubApp() {
+		log.Warn("GitHub App credentials are not used for listing runners - runner polling disabled, set github.runners_token to enable it")
 	} else {
 		log.Warn("No GitHub token configured for runners - runner polling disabled")
 	}
 
-	// Create dispatch client for workflow dispatching (uses main token).
-	if cfg.HasGitHubToken() {
-		dispatchClient = github.NewClient(log.WithField("client", "dispatch"), cfg.GitHub.Token)
+	// Create dispatch client for workflow dispatching (uses main token, or the GitHub App if no token is set).
+	if cfg.HasGitHubAuth() {
+		dispatchLog := log.WithField("client", "dispatch")
+
+		if cfg.UseGitHubApp() {
+			privateKey, err := cfg.GitHub.App.LoadPrivateKey()
+			if err != nil {
+				return err
+			}
+
+			dispatchClient, err = github.NewAppClient(
+				dispatchLog, cfg.GitHub.App.AppID, cfg.GitHub.App.InstallationID, privateKey,
+			)
+			if err != nil {
+				return err
+			}
+		} else {
+			if cfg.GitHub.App.IsConfigured() {
+				log.Warn("Both github.token and github.app are set - using github.token")
+			}
+
+			dispatchClient = github.NewClient(dispatchLog, cfg.GitHub.Token)
+		}
 
 		if err := dispatchClient.Start(ctx); err != nil {
 			return err
@@ -155,7 +177,7 @@ func runServer(ctx context.Context, log *logrus.Logger, configPath string) error
 			log.Warn("Dispatch GitHub client not connected - workflow dispatch disabled")
 		}
 	} else {
-		log.Warn("No GitHub token configured for dispatch - workflow dispatch disabled")
+		log.Warn("No GitHub token or GitHub App configured for dispatch - workflow dispatch disabled")
 	}
 
 	// Create and start dispatcher (only if dispatch client is connected).
