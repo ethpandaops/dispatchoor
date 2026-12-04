@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
+	"github.com/bradleyfalzon/ghinstallation/v2"
 	"github.com/google/go-github/v60/github"
+	ghapps "github.com/google/go-github/v88/github"
 	"github.com/sirupsen/logrus"
 	"golang.org/x/oauth2"
 )
@@ -86,6 +89,8 @@ type WorkflowJob struct {
 type client struct {
 	log             logrus.FieldLogger
 	token           string
+	appTransport    *ghinstallation.Transport // Set when authenticating as a GitHub App installation.
+	baseURL         string                    // GitHub API base URL override, empty for api.github.com.
 	gh              *github.Client
 	mu              sync.RWMutex
 	rateRemaining   int
@@ -97,7 +102,7 @@ type client struct {
 // Ensure client implements Client.
 var _ Client = (*client)(nil)
 
-// NewClient creates a new GitHub client.
+// NewClient creates a new GitHub client that authenticates with a personal access token.
 func NewClient(log logrus.FieldLogger, token string) Client {
 	return &client{
 		log:   log.WithField("component", "github"),
@@ -105,16 +110,61 @@ func NewClient(log logrus.FieldLogger, token string) Client {
 	}
 }
 
+// NewAppClient creates a new GitHub client that authenticates as a GitHub App installation.
+// Installation access tokens are requested with only the actions:write permission, so they
+// cannot read or write repository contents. Tokens are cached and refreshed before they expire.
+func NewAppClient(log logrus.FieldLogger, appID, installationID int64, privateKey []byte) (Client, error) {
+	tr, err := ghinstallation.New(http.DefaultTransport, appID, installationID, privateKey)
+	if err != nil {
+		return nil, fmt.Errorf("creating GitHub App transport: %w", err)
+	}
+
+	tr.InstallationTokenOptions = &ghapps.InstallationTokenOptions{
+		Permissions: &ghapps.InstallationPermissions{
+			Actions: ghapps.Ptr("write"),
+		},
+	}
+
+	return &client{
+		log:          log.WithField("component", "github"),
+		appTransport: tr,
+	}, nil
+}
+
 // Start initializes the GitHub client.
 // If authentication fails, the client will be marked as disconnected but no error is returned.
 // Use IsConnected() and ConnectionError() to check the connection status.
 func (c *client) Start(ctx context.Context) error {
-	c.log.Info("Initializing GitHub client")
+	authMode := "token"
+	if c.appTransport != nil {
+		authMode = "github_app"
+	}
 
-	ts := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: c.token})
-	tc := oauth2.NewClient(ctx, ts)
+	c.log.WithField("auth", authMode).Info("Initializing GitHub client")
 
-	c.gh = github.NewClient(tc)
+	var httpClient *http.Client
+
+	if c.appTransport != nil {
+		httpClient = &http.Client{Transport: c.appTransport}
+	} else {
+		ts := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: c.token})
+		httpClient = oauth2.NewClient(ctx, ts)
+	}
+
+	c.gh = github.NewClient(httpClient)
+
+	if c.baseURL != "" {
+		baseURL, err := url.Parse(c.baseURL)
+		if err != nil {
+			return fmt.Errorf("parsing GitHub API base URL: %w", err)
+		}
+
+		c.gh.BaseURL = baseURL
+
+		if c.appTransport != nil {
+			c.appTransport.BaseURL = c.baseURL
+		}
+	}
 
 	// Test authentication by getting rate limit.
 	rate, _, err := c.gh.RateLimit.Get(ctx)

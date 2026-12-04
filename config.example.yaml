@@ -31,7 +31,16 @@ database:
 
 github:
   token: ${GITHUB_TOKEN}
-  # Optional: separate token for listing runners (falls back to token if not set)
+  # Alternative to token: authenticate as a GitHub App installation. Used only when
+  # token is not set. Needs the "Actions: read and write" repository permission on
+  # the repositories you dispatch to. Set exactly one of private_key or private_key_file.
+  # app:
+  #   app_id: ${GITHUB_APP_ID}
+  #   installation_id: ${GITHUB_APP_INSTALLATION_ID}
+  #   private_key_file: /path/to/app.private-key.pem  # Relative paths resolve from this file's directory
+  #   private_key: "${GITHUB_APP_PRIVATE_KEY}"        # PEM with newlines escaped as \n
+  # Optional: separate token for listing runners (falls back to token if not set).
+  # Required for runner polling when using app, as App credentials are not used to list runners.
   # runners_token: ${GITHUB_RUNNERS_TOKEN}
   poll_interval: 60s
   rate_limit_buffer: 100
