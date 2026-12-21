@@ -535,8 +535,24 @@ func (d *dispatcher) trackJob(ctx context.Context, job *store.Job, claimedRunIDs
 	// Update job status based on run status.
 	switch run.Status {
 	case "queued":
-		// Still waiting, nothing to do.
-		log.Debug("Workflow run is queued")
+		if job.TriggeredAt == nil || time.Since(*job.TriggeredAt) <= d.cfg.Dispatcher.QueuedTimeout {
+			log.Debug("Workflow run is queued")
+
+			break
+		}
+
+		// GitHub can leave a run queued with no jobs indefinitely and then reject
+		// both cancel and force-cancel for it, so the cancel result is not checked.
+		if err := d.ghClient.CancelWorkflowRun(ctx, owner, repo, *job.RunID); err != nil {
+			log.WithError(err).Warn("Failed to cancel stuck queued workflow run")
+		}
+
+		if err := d.queue.MarkFailed(ctx, job.ID,
+			fmt.Sprintf("Workflow run still queued after %s", d.cfg.Dispatcher.QueuedTimeout)); err != nil {
+			return fmt.Errorf("marking stuck queued job as failed: %w", err)
+		}
+
+		log.WithField("run_id", *job.RunID).Warn("Workflow run stuck in queued state, marked job as failed")
 
 	case "in_progress":
 		if job.Status == store.JobStatusTriggered {
