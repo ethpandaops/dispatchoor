@@ -136,6 +136,10 @@ type DispatcherConfig struct {
 	Enabled          bool          `yaml:"enabled"`
 	Interval         time.Duration `yaml:"interval"`
 	TrackingInterval time.Duration `yaml:"tracking_interval"`
+	// QueuedTimeout fails a job whose workflow run stays queued longer than this.
+	// A triggered job blocks further dispatches for its group, so a run GitHub
+	// never schedules would otherwise stall the group indefinitely.
+	QueuedTimeout time.Duration `yaml:"queued_timeout"`
 }
 
 // AuthConfig contains authentication settings.
@@ -435,6 +439,10 @@ func applyDefaults(cfg *Config) {
 		cfg.Dispatcher.TrackingInterval = 30 * time.Second
 	}
 
+	if cfg.Dispatcher.QueuedTimeout == 0 {
+		cfg.Dispatcher.QueuedTimeout = time.Hour
+	}
+
 	if cfg.Auth.SessionTTL == 0 {
 		cfg.Auth.SessionTTL = 24 * time.Hour
 	}
@@ -613,8 +621,8 @@ func (c *Config) String() string {
 	sb.WriteString(fmt.Sprintf("Server: listen=%s\n", c.Server.Listen))
 	sb.WriteString(fmt.Sprintf("Database: driver=%s\n", c.Database.Driver))
 	sb.WriteString(fmt.Sprintf("GitHub: poll_interval=%s\n", c.GitHub.PollInterval))
-	sb.WriteString(fmt.Sprintf("Dispatcher: enabled=%t interval=%s tracking_interval=%s\n",
-		c.Dispatcher.Enabled, c.Dispatcher.Interval, c.Dispatcher.TrackingInterval))
+	sb.WriteString(fmt.Sprintf("Dispatcher: enabled=%t interval=%s tracking_interval=%s queued_timeout=%s\n",
+		c.Dispatcher.Enabled, c.Dispatcher.Interval, c.Dispatcher.TrackingInterval, c.Dispatcher.QueuedTimeout))
 	sb.WriteString(fmt.Sprintf("Auth: basic=%t github=%t\n",
 		c.Auth.Basic.Enabled, c.Auth.GitHub.Enabled))
 	sb.WriteString(fmt.Sprintf("Groups: %d\n", len(c.Groups.GitHub)))

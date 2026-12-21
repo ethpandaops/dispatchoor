@@ -49,6 +49,7 @@ dispatcher:
   enabled: true
   interval: 30s
   tracking_interval: 30s
+  queued_timeout: 1h
 
 auth:
   session_ttl: 24h
