@@ -618,14 +618,14 @@ func (c *Config) HasRunnersToken() bool {
 func (c *Config) String() string {
 	var sb strings.Builder
 
-	sb.WriteString(fmt.Sprintf("Server: listen=%s\n", c.Server.Listen))
-	sb.WriteString(fmt.Sprintf("Database: driver=%s\n", c.Database.Driver))
-	sb.WriteString(fmt.Sprintf("GitHub: poll_interval=%s\n", c.GitHub.PollInterval))
-	sb.WriteString(fmt.Sprintf("Dispatcher: enabled=%t interval=%s tracking_interval=%s queued_timeout=%s\n",
-		c.Dispatcher.Enabled, c.Dispatcher.Interval, c.Dispatcher.TrackingInterval, c.Dispatcher.QueuedTimeout))
-	sb.WriteString(fmt.Sprintf("Auth: basic=%t github=%t\n",
-		c.Auth.Basic.Enabled, c.Auth.GitHub.Enabled))
-	sb.WriteString(fmt.Sprintf("Groups: %d\n", len(c.Groups.GitHub)))
+	fmt.Fprintf(&sb, "Server: listen=%s\n", c.Server.Listen)
+	fmt.Fprintf(&sb, "Database: driver=%s\n", c.Database.Driver)
+	fmt.Fprintf(&sb, "GitHub: poll_interval=%s\n", c.GitHub.PollInterval)
+	fmt.Fprintf(&sb, "Dispatcher: enabled=%t interval=%s tracking_interval=%s queued_timeout=%s\n",
+		c.Dispatcher.Enabled, c.Dispatcher.Interval, c.Dispatcher.TrackingInterval, c.Dispatcher.QueuedTimeout)
+	fmt.Fprintf(&sb, "Auth: basic=%t github=%t\n",
+		c.Auth.Basic.Enabled, c.Auth.GitHub.Enabled)
+	fmt.Fprintf(&sb, "Groups: %d\n", len(c.Groups.GitHub))
 
 	return sb.String()
 }
